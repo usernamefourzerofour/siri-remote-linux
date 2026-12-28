@@ -6,5 +6,8 @@ rm -f ~/.config/systemd/user/siri-remote-reconnect.service ~/.local/bin/siri-rem
 sudo sed -i '/^Experimental = true$/d' /etc/bluetooth/main.conf
 sudo systemctl restart bluetooth
 sudo modprobe -r hid_siriremote
-sudo dkms remove hid-siriremote/0.1.1 --all
-sudo rm -rf /usr/src/hid-siriremote-0.1.1 /etc/modules-load.d/hid-siriremote.conf
+for v in 0.1.1 0.1.2; do
+  [ -z "$(dkms status hid-siriremote/$v)" ] || sudo dkms remove hid-siriremote/$v --all
+  sudo rm -rf /usr/src/hid-siriremote-$v
+done
+sudo rm -f /etc/modules-load.d/hid-siriremote.conf /etc/modprobe.d/hid-siriremote.conf

@@ -5,12 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 UPSTREAM=https://github.com/Yanndroid/siri-remote-lkm
 COMMIT=60109a3eb50006193a61f1a990b42af77608be2b
-N=hid-siriremote; V=0.1.1
+N=hid-siriremote; V=0.1.2
 [ "$(id -u)" != 0 ] || { echo "Run as your normal user, not root"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 git clone -q "$UPSTREAM" "$W/up"; git -C "$W/up" checkout -q "$COMMIT"
 mkdir "$W/src"; cp "$W"/up/linux/drivers/hid/{hid-siriremote.c,hid-ids.h} driver/{Makefile,dkms.conf} "$W/src/"
-patch -s -d "$W/src" -p1 < driver/x11-keycodes.patch
+for p in x11-keycodes touch-toggle; do patch -s -d "$W/src" -p1 < driver/$p.patch; done
 if [ "${1:-}" = --build-only ]; then make -C "$W/src"; echo "Build OK, nothing installed"; exit 0; fi
 
 sudo install -d /usr/src/$N-$V; sudo install -m644 "$W"/src/{hid-siriremote.c,hid-ids.h,Makefile,dkms.conf} /usr/src/$N-$V/

@@ -1,0 +1,155 @@
+--- a/hid-siriremote.c
++++ b/hid-siriremote.c
+@@ -1,5 +1,7 @@
+ #include <linux/hid.h>
+ #include <linux/input/mt.h>
++#include <linux/jiffies.h>
++#include <linux/module.h>
+ 
+ #include "hid-ids.h"
+ 
+@@ -17,6 +19,10 @@
+ #define GEN2_TOUCH_Y_MAX 4408
+ #define GEN2_TOUCH_RES 15
+ 
++static unsigned int touch_timeout = 30;
++module_param(touch_timeout, uint, 0644);
++MODULE_PARM_DESC(touch_timeout, "Seconds without touch before the touchpad turns itself off (0 = never)");
++
+ static const __u8 hid_custom_report_desc[] = {0x05, 0x01, 0x09, 0x00, 0xA1, 0x01, 0x06, 0x00, 0xFF, 0x75, 0x08, 0x85, 0xF0, 0x95, 0x01, 0xB2, 0x02, 0x01, 0x85, 0xFA,
+                                               0x95, 0x63, 0x82, 0x03, 0x01, 0x85, 0xFB, 0x95, 0x02, 0x82, 0x03, 0x01, 0x85, 0xFC, 0x95, 0x12, 0x82, 0x03, 0x01, 0xC0};
+ 
+@@ -31,6 +37,7 @@
+   } *key_map;
+ 
+   u16 button_mouse_mask;
++  u16 touch_toggle_mask; // 0 = no such button, touchpad is always on
+ };
+ 
+ struct siriremote_drvdata {
+@@ -38,6 +45,10 @@
+   struct input_dev *idev_keys, *idev_touch;
+ 
+   struct siriremote_config config;
++
++  bool touch_on;
++  unsigned long last_touch; // jiffies
++  bool toggle_down, click_down;
+ };
+ 
+ static const struct siriremote_config siriremote_config_gen1 = {
+@@ -74,7 +85,7 @@
+             {KEY_VOLUMEUP, 0x0200},   // Volume Up
+             {KEY_VOLUMEDOWN, 0x0400}, // Volume Down
+             // {BTN_MOUSE, 0x0800},        // Touchpad
+-            {KEY_PROG1, 0x1000},  // Power
++            // Power (0x1000) turns the touchpad on and off
+             {KEY_COMPOSE, 0x2000}, // Siri/Mic
+             {KEY_BACK, 0x4000},         // Back
+             {KEY_MUTE, 0x8000},         // Mute
+@@ -86,6 +97,7 @@
+             {},
+         },
+     .button_mouse_mask = 0x0800,
++    .touch_toggle_mask = 0x1000,
+ };
+ 
+ static const struct siriremote_config siriremote_config_gen3 = siriremote_config_gen2;
+@@ -94,6 +106,37 @@
+   const struct siriremote_key_map *key;
+   for (key = drvdata->config.key_map; key->keycode; key++)
+     input_set_capability(drvdata->idev_keys, EV_KEY, key->keycode);
++  if (drvdata->config.touch_toggle_mask)
++    input_set_capability(drvdata->idev_keys, EV_KEY, KEY_ENTER);
++}
++
++static void siri_remote_touch_set(struct siriremote_drvdata *drvdata, bool on) {
++  struct input_dev *idev = drvdata->idev_touch;
++
++  drvdata->touch_on = on;
++  drvdata->last_touch = jiffies;
++  if (on)
++    return;
++
++  // lift all fingers and the button, so nothing is left hanging
++  for (int i = 0; i < TOUCH_MAX_FINGERS; i++) {
++    input_mt_slot(idev, i);
++    input_mt_report_slot_state(idev, MT_TOOL_FINGER, false);
++  }
++  input_mt_sync_frame(idev);
++  input_report_key(idev, BTN_MOUSE, 0);
++  input_sync(idev);
++}
++
++// Is the touchpad on? Turns it off first if it has been idle for too long.
++static bool siri_remote_touch_active(struct siriremote_drvdata *drvdata) {
++  unsigned int timeout = READ_ONCE(touch_timeout);
++
++  if (!drvdata->config.touch_toggle_mask)
++    return true;
++  if (drvdata->touch_on && timeout && time_after(jiffies, drvdata->last_touch + timeout * HZ))
++    siri_remote_touch_set(drvdata, false);
++  return drvdata->touch_on;
+ }
+ 
+ static void siri_remote_idev_keys_report(struct siriremote_drvdata *drvdata, u16 keys) {
+@@ -101,10 +144,33 @@
+   for (key = drvdata->config.key_map; key->keycode; key++) {
+     input_report_key(drvdata->idev_keys, key->keycode, keys & key->mask);
+   }
+-  input_sync(drvdata->idev_keys);
+ 
+-  // touchpad separately
+-  input_report_key(drvdata->idev_touch, BTN_MOUSE, keys & drvdata->config.button_mouse_mask);
++  bool active = siri_remote_touch_active(drvdata);
++  bool toggle = keys & drvdata->config.touch_toggle_mask;
++  if (toggle && !drvdata->toggle_down) {
++    active = !active;
++    siri_remote_touch_set(drvdata, active);
++  }
++  drvdata->toggle_down = toggle;
++
++  // The click is a mouse button while the touchpad is on, otherwise Enter.
++  // Only a new press picks which one; a release always clears both.
++  bool click = keys & drvdata->config.button_mouse_mask;
++  if (!click) {
++    if (drvdata->config.touch_toggle_mask)
++      input_report_key(drvdata->idev_keys, KEY_ENTER, 0);
++    input_report_key(drvdata->idev_touch, BTN_MOUSE, 0);
++  } else if (!drvdata->click_down) {
++    if (active) {
++      drvdata->last_touch = jiffies;
++      input_report_key(drvdata->idev_touch, BTN_MOUSE, 1);
++    } else {
++      input_report_key(drvdata->idev_keys, KEY_ENTER, 1);
++    }
++  }
++  drvdata->click_down = click;
++
++  input_sync(drvdata->idev_keys);
+   input_sync(drvdata->idev_touch);
+ }
+ 
+@@ -144,12 +210,14 @@
+   if (rd[0] != 0x32 || (size - 4) % 7 != 0)
+     return;
+ 
+-  u16 timestamp = rd[1] | (rd[2] << 8);
+-
+   int num_fingers = (size - 4) / 7;
+   if (num_fingers > TOUCH_MAX_FINGERS)
+     return;
+ 
++  if (!siri_remote_touch_active(drvdata))
++    return;
++  drvdata->last_touch = jiffies;
++
+   // remove header
+   rd += 4;
+   size -= 4;
+@@ -376,4 +444,4 @@
+ MODULE_LICENSE("GPL");
+ MODULE_AUTHOR("Yanndroid");
+ MODULE_DESCRIPTION("HID driver for Apple Siri Remote");
+-MODULE_VERSION("0.1.1");
++MODULE_VERSION("0.1.2");
