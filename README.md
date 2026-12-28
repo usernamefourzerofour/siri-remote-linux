@@ -15,7 +15,7 @@ The kernel driver is [Yanndroid/siri-remote-lkm](https://github.com/Yanndroid/si
 
 ## Tested on
 
-One setup: remote A2540, MacBookPro11,4 (Broadcom BCM20702-family USB Bluetooth, `05ac:8290`), Linux Mint 27, kernel 7.0, BlueZ 5.85, X11 with Xfce, Kodi 21 from Flatpak. Reconnecting was tested by restarting Bluetooth, not across a reboot or suspend. Other models are not supported by the pairing script.
+One setup: remote A2540, MacBookPro11,4 (Broadcom USB Bluetooth, `05ac:8290`), Linux Mint 27, kernel 7.0, BlueZ 5.85, X11 with Xfce, Kodi 21 from Flatpak. Reconnecting was tested by restarting Bluetooth, not across a reboot or suspend. Other models are not supported by the pairing script.
 
 ## Install
 
