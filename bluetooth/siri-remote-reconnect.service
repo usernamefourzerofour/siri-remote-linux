@@ -1,0 +1,10 @@
+[Unit]
+Description=Let the Siri Remote reconnect over Bluetooth
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/bin/siri-remote-reconnect
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

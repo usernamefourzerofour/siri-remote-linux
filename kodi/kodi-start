@@ -1,0 +1,17 @@
+#!/bin/bash
+# Start Kodi with desktop scaling off (Kodi ignores X scaling and shows only a corner).
+# The scaling is put back when Kodi closes.
+exec 9>"$XDG_RUNTIME_DIR/kodi-home.lock"; flock -n 9 || exit 0
+size() { xrandr --current | awk '/ connected .*[0-9]+x[0-9]+\+/{split($0,a," "); for(i in a) if(a[i]~/^[0-9]+x[0-9]+\+/){sub(/\+.*/,"",a[i]); print a[1],a[i]}}'; }
+mode() { xrandr --current | awk '/^ .*\*/{print $1; exit}'; }
+OUT=; IFS=$'\n' read -rd '' -a on < <(size)
+if [ ${#on[@]} = 1 ]; then            # only handles a single active screen
+  o=${on[0]% *}; s=${on[0]#* }; m=$(mode)
+  if [ "$s" != "$m" ]; then
+    OUT=$o; SX=$(LC_ALL=C awk "BEGIN{print ${s%x*}/${m%x*}}"); SY=$(LC_ALL=C awk "BEGIN{print ${s#*x}/${m#*x}}")
+  fi
+fi
+restore() { [ -n "$OUT" ] && xrandr --output "$OUT" --scale "${SX}x${SY}"; OUT=; }
+trap restore EXIT; trap 'exit 143' TERM INT HUP
+[ -n "$OUT" ] && xrandr --output "$OUT" --scale 1x1 && sleep 1
+flatpak run tv.kodi.Kodi "$@" 9>&-

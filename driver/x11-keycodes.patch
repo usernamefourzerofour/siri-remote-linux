@@ -1,0 +1,28 @@
+--- a/hid-siriremote.c
++++ b/hid-siriremote.c
+@@ -51,3 +51,3 @@
+         (struct siriremote_key_map[]){
+-            {KEY_PVR, 0x01},          // Home
++            {KEY_HOMEPAGE, 0x01},          // Home
+             {KEY_VOLUMEUP, 0x02},     // Volume Up
+@@ -55,3 +55,3 @@
+             {KEY_PLAYPAUSE, 0x08},    // Play/Pause
+-            {KEY_VOICECOMMAND, 0x10}, // Siri/Mic
++            {KEY_COMPOSE, 0x10}, // Siri/Mic
+             {KEY_MENU, 0x20},         // Menu
+@@ -72,3 +72,3 @@
+         (struct siriremote_key_map[]){
+-            {KEY_PVR, 0x0100},        // Home
++            {KEY_HOMEPAGE, 0x0100},        // Home
+             {KEY_VOLUMEUP, 0x0200},   // Volume Up
+@@ -76,4 +76,4 @@
+             // {BTN_MOUSE, 0x0800},        // Touchpad
+-            {KEY_SCREENSAVER, 0x1000},  // Power
+-            {KEY_VOICECOMMAND, 0x2000}, // Siri/Mic
++            {KEY_PROG1, 0x1000},  // Power
++            {KEY_COMPOSE, 0x2000}, // Siri/Mic
+             {KEY_BACK, 0x4000},         // Back
+@@ -378,2 +378,2 @@
+ MODULE_DESCRIPTION("HID driver for Apple Siri Remote");
+-MODULE_VERSION("0.1");
++MODULE_VERSION("0.1.1");

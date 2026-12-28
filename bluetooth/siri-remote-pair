@@ -1,0 +1,70 @@
+#!/usr/bin/python3
+"""Pair a Siri Remote (A2540) with BlueZ.
+
+In pairing mode the remote is nameless, not marked discoverable and changes address
+often, so it is recognised by its Apple data (07 11). It asks for pairing itself
+after connecting; this agent accepts that, and only for the remote being paired.
+"""
+import argparse, sys, time
+import dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+B = 'org.bluez'; DEV = B + '.Device1'; AGENT = '/siriremote/agent'
+ap = argparse.ArgumentParser(description=__doc__)
+ap.add_argument('--seconds', type=int, default=90); ap.add_argument('--min-rssi', type=int, default=-60)
+args = ap.parse_args()
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus = dbus.SystemBus(); loop = GLib.MainLoop(); start = time.time()
+om = dbus.Interface(bus.get_object(B, '/'), 'org.freedesktop.DBus.ObjectManager')
+adapter = dbus.Interface(bus.get_object(B, '/org/bluez/hci0'), B + '.Adapter1')
+state = {'dev': None, 'since': 0, 'connected': False, 'tries': 0, 'rc': 1, 'paired': 0}
+def props(p): return om.GetManagedObjects().get(p, {}).get(DEV, {})
+class Rejected(dbus.DBusException): _dbus_error_name = 'org.bluez.Error.Rejected'
+class Agent(dbus.service.Object):
+    def check(self, path):
+        if path != state['dev']: raise Rejected('not the remote being paired')
+        print('  accepting pairing', flush=True)
+    @dbus.service.method(B + '.Agent1', in_signature='o')
+    def RequestAuthorization(self, path): self.check(path)
+    @dbus.service.method(B + '.Agent1', in_signature='ou')
+    def RequestConfirmation(self, path, key): self.check(path)
+    @dbus.service.method(B + '.Agent1')
+    def Cancel(self): pass
+    @dbus.service.method(B + '.Agent1')
+    def Release(self): pass
+def scan(on):
+    try:
+        if on: adapter.SetDiscoveryFilter({'Transport': 'le'}); adapter.StartDiscovery()
+        else: adapter.StopDiscovery()
+    except dbus.DBusException: pass
+def retry(why):
+    print('  failed:', why, flush=True); state.update(dev=None, connected=False); scan(True)
+def tick():
+    if state['paired']:
+        d = props(state['dev']); modalias = str(d.get('Modalias', ''))
+        if not modalias and time.time() - state['paired'] < 15: return True
+        if 'v004cp0314' in modalias.lower():
+            bus.get_object(B, state['dev']).Set(DEV, 'Trusted', True, dbus_interface='org.freedesktop.DBus.Properties')
+            print('Paired:', modalias); state['rc'] = 0
+        else:
+            print('Not an A2540, removing it again:', modalias or 'unknown model'); adapter.RemoveDevice(state['dev'])
+        loop.quit(); return False
+    if state['dev']:
+        d = props(state['dev'])
+        if d.get('Paired'): state['paired'] = time.time()
+        elif (state['connected'] and not d.get('Connected')) or time.time() - state['since'] > 25: retry('the remote hung up')
+        return True
+    if time.time() - start > args.seconds:
+        print('No remote paired. Hold Back (<) and Volume Up for 5 seconds, close to the computer, and try again.')
+        loop.quit(); return False
+    for path, ifaces in om.GetManagedObjects().items():
+        d = ifaces.get(DEV, {}); data = d.get('ManufacturerData', {}).get(dbus.UInt16(0x4c))
+        if data and bytes(data[:2]) == b'\x07\x11' and d.get('RSSI', -127) >= args.min_rssi and not d.get('Paired'):
+            state.update(dev=path, since=time.time(), tries=state['tries'] + 1)
+            print(f"Candidate {d['Address']} ({int(d['RSSI'])} dBm), try {state['tries']}", flush=True); scan(False)
+            dbus.Interface(bus.get_object(B, path), DEV).Connect(timeout=25, reply_handler=lambda: state.update(connected=True), error_handler=lambda e: None)
+            break
+    return True
+agent = Agent(bus, AGENT); am = dbus.Interface(bus.get_object(B, '/org/bluez'), B + '.AgentManager1')
+am.RegisterAgent(AGENT, 'KeyboardDisplay'); am.RequestDefaultAgent(AGENT)
+print('Hold Back (<) and Volume Up for 5 seconds, close to the computer...', flush=True)
+scan(True); GLib.timeout_add(500, tick); loop.run(); scan(False); sys.exit(state['rc'])

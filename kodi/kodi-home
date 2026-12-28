@@ -1,0 +1,20 @@
+#!/usr/bin/python3
+"""TV button: start Kodi, or bring it to the front and show its home screen."""
+import json, os, socket, subprocess, sys
+APP = 'tv.kodi.Kodi'
+
+def rpc(method, **params):
+    with socket.create_connection(('127.0.0.1', 9090), timeout=2) as s:
+        s.sendall(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}).encode())
+        return s.recv(4096)
+
+def running():
+    out = subprocess.run(['flatpak', 'ps', '--columns=application'], capture_output=True, text=True).stdout
+    return APP in out.split()
+
+if not running():
+    k = os.path.expanduser('~/.local/bin/kodi-start')
+    os.execv(k, [k])
+subprocess.run(['wmctrl', '-x', '-a', 'kodi'], stderr=subprocess.DEVNULL)
+try: rpc('GUI.ActivateWindow', window='home')
+except OSError as e: sys.exit(f'Kodi is not ready: {e}')

@@ -1,0 +1,53 @@
+#!/usr/bin/python3
+"""Let a bonded Siri Remote reconnect on Bluetooth chips without LL privacy.
+
+The kernel filters on the remote's fixed address, but the remote advertises with
+rotating ones. An active advertisement monitor makes the passive scan unfiltered,
+so the kernel can resolve the address and connect by itself.
+"""
+import sys, dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+B = 'org.bluez'; MON = B + '.AdvertisementMonitor1'; MGR = B + '.AdvertisementMonitorManager1'
+PROPS = 'org.freedesktop.DBus.Properties'; OM = 'org.freedesktop.DBus.ObjectManager'
+ROOT = '/siriremote'; PATH = ROOT + '/monitor0'
+def log(*a): print(*a, flush=True)
+
+class Monitor(dbus.service.Object):
+    def props(self):
+        apple = dbus.Struct((dbus.Byte(0), dbus.Byte(0xff), dbus.Array([dbus.Byte(0x4c), dbus.Byte(0)], signature='y')), signature='yyay')
+        return dbus.Dictionary({'Type': 'or_patterns', 'Patterns': dbus.Array([apple], signature='(yyay)')}, signature='sv')
+    @dbus.service.method(PROPS, in_signature='s', out_signature='a{sv}')
+    def GetAll(self, i): return self.props()
+    @dbus.service.method(PROPS, in_signature='ss', out_signature='v')
+    def Get(self, i, k): return self.props()[k]
+    @dbus.service.method(MON)
+    def Activate(self): log('monitor active')
+    @dbus.service.method(MON)
+    def Release(self): log('monitor released')
+    @dbus.service.method(MON, in_signature='o')
+    def DeviceFound(self, d): pass
+    @dbus.service.method(MON, in_signature='o')
+    def DeviceLost(self, d): pass
+
+class App(dbus.service.Object):
+    @dbus.service.method(OM, out_signature='a{oa{sa{sv}}}')
+    def GetManagedObjects(self): return {dbus.ObjectPath(PATH): {MON: monitor.props()}}
+
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus = dbus.SystemBus(); monitor = Monitor(bus, PATH); app = App(bus, ROOT)
+
+def register():
+    try: mgr = dbus.Interface(bus.get_object(B, '/org/bluez/hci0'), MGR)
+    except dbus.DBusException as e: log('adapter not ready:', e.get_dbus_name()); GLib.timeout_add_seconds(5, register); return False
+    def failed(e):
+        log('register failed:', e.get_dbus_name(), e.get_dbus_message())
+        if 'AlreadyExists' not in e.get_dbus_name(): GLib.timeout_add_seconds(5, register)
+    mgr.RegisterMonitor(dbus.ObjectPath(ROOT), reply_handler=lambda: log('registered'), error_handler=failed)
+    return False
+
+def changed(iface, ch, inv, path=None):
+    if iface == B + '.Device1' and 'Connected' in ch: log('connected' if ch['Connected'] else 'disconnected', path)
+bus.add_signal_receiver(changed, 'PropertiesChanged', PROPS, path_keyword='path')
+bus.add_signal_receiver(lambda n, old, new: new and GLib.timeout_add_seconds(3, register),
+                        'NameOwnerChanged', 'org.freedesktop.DBus', arg0=B)
+register(); GLib.MainLoop().run()
